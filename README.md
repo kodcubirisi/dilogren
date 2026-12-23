@@ -15,3 +15,6 @@ internetten kendiliğinden iner ve tarayıcıda saklanır; sonraki açılışlar
 
 İlk açılışta yaklaşık 100 MB ses verisi iner (bir kez). Okulda çok sayıda öğrenci aynı anda
 ilk kez açacaksa önce okul ağında bir kez açıp denemen iyi olur.
+
+## v36 — Kültür Vadisi (yeni semt)
+Müze (eser kartları, rehber, rehberlik işi), sinema (bilet, mısır, film), ortaokul (İngilizce dersleri, kantin), hayvanat bahçesi (8 tür), akvaryum, veteriner, lunapark (dönme dolap, atlıkarınca, çarpışan araba), stadyum (bilet + canlı maç anlatımı), konser sahnesi (akşam 19:00), sokak kemancısı, yılbaşı ağacı / pazarı / havai fişek (15 Aralık–10 Ocak), gar (Kapadokya ve havalimanı treni), 4 duraklı metro, 2 iskeleli vapur. Görevler: hazine avı (5 sandık), fotoğraf albümü (📷), rehberlik işi. Menü → 🏛️ Kültür Vadisi.
