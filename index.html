@@ -8304,26 +8304,38 @@ async function piperInit(){ if(PIPER.state==='ready'||PIPER.state==='loading') r
   // model dosyaları sitede var mı? (yoksa resmi HuggingFace deposundan indirilir — GitHub'a koymaya gerek yok)
   const local=!!pf((Array.isArray(V.onnx)?V.onnx:[V.onnx])[0])||(location.protocol!=='file:'&&await exists(PIPER.base+'voices/'+(Array.isArray(V.onnx)?V.onnx:[V.onnx])[0])); PIPER.local=local;
   // 2) onnxruntime
-  if(!window.ort){ if(pf('ort.wasm.min.js')) await loadScript(URL.createObjectURL(pf('ort.wasm.min.js'))); else { try{ if(location.protocol==='file:') throw 0; await loadScript(PIPER.base+'ort.wasm.min.js'); }catch(e){ await loadScript('https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/ort.wasm.min.js'); } } }
+  const ORTC=['https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/','https://unpkg.com/onnxruntime-web@1.18.0/dist/','https://cdnjs.cloudflare.com/ajax/libs/onnxruntime-web/1.18.0/'];
+  const PHC=['https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/','https://unpkg.com/@diffusionstudio/piper-wasm@1.0.0/build/'];
+  const HFC=[PIPER_HF,'https://huggingface.co/diffusionstudio/piper-voices/resolve/main/','https://hf-mirror.com/rhasspy/piper-voices/resolve/main/'];
+  const firstOk=async(list,f)=>{ let last; for(const u of list){ try{ return await f(u); }catch(e){ last=e; console.warn('mirror fail',u,e); } } throw last||new Error('erişilemedi'); };
+  const isFile=location.protocol==='file:';
+  PIPER.step='Yapay zekâ motoru (onnxruntime)';
+  if(!window.ort){ if(pf('ort.wasm.min.js')) await loadScript(URL.createObjectURL(pf('ort.wasm.min.js'))); else await firstOk([...(isFile?[]:[PIPER.base]),...ORTC],u=>loadScript(u+'ort.wasm.min.js')); }
   if(pf('ort-wasm-simd.wasm')) ort.env.wasm.wasmPaths={'ort-wasm-simd.wasm':URL.createObjectURL(pf('ort-wasm-simd.wasm'))};
-  else { const ortLocal=location.protocol!=='file:'&&await exists(PIPER.base+'ort-wasm-simd.wasm'); ort.env.wasm.wasmPaths=ortLocal?PIPER.base:'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/'; }
+  else ort.env.wasm.wasmPaths=await firstOk([...(isFile?[]:[PIPER.base]),...ORTC],async u=>{ if(!await exists(u+'ort-wasm-simd.wasm')) throw new Error('yok: '+u); return u; });
   ort.env.wasm.numThreads=1; ort.env.wasm.proxy=false;
   piperMsg('Telaffuz motoru (espeak) yükleniyor…',4);
   // 3) phonemizer
-  const phLocal=location.protocol!=='file:'&&await exists(PIPER.base+'piper_phonemize.wasm'); const phBase=phLocal?PIPER.base:'https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/';
+  PIPER.step='Telaffuz motoru (espeak)';
+  const phBase=await firstOk([...(isFile?[]:[PIPER.base]),...PHC],async u=>{ if(!pf('piper_phonemize.wasm')&&!await exists(u+'piper_phonemize.wasm')) throw new Error('yok: '+u); return u; }).catch(e=>{ if(pf('piper_phonemize.wasm')) return PHC[0]; throw e; });
   if(!window.createPiperPhonemize) await loadScript(pf('piper_phonemize.js')?URL.createObjectURL(pf('piper_phonemize.js')):phBase+'piper_phonemize.js');
   const wasmBin=await cachedBuf('ph.wasm',()=>getBuf('piper_phonemize.wasm',phBase+'piper_phonemize.wasm','Telaffuz motoru',4,6));
   const dataBin=await cachedBuf('ph.data',()=>getBuf('piper_phonemize.data',phBase+'piper_phonemize.data','Telaffuz sözlüğü',6,22));
   PIPER.phon={wasmBin,dataBin};
   // 4) model
-  PIPER.cfg=pf(V.json)?JSON.parse(await pf(V.json).text()):await (await fetch(local?PIPER.base+'voices/'+V.json:PIPER_HF+V.path+'.onnx.json')).json();
-  const names=local?(Array.isArray(V.onnx)?V.onnx:[V.onnx]):[V.id+'.onnx']; const urls=local?names.map(f=>PIPER.base+'voices/'+f):[PIPER_HF+V.path+'.onnx'];
+  PIPER.step='İngilizce ses modeli';
+  let hfBase=PIPER_HF;
+  if(pf(V.json)) PIPER.cfg=JSON.parse(await pf(V.json).text());
+  else if(local) PIPER.cfg=await (await fetch(PIPER.base+'voices/'+V.json)).json();
+  else PIPER.cfg=await firstOk(HFC,async u=>{ const r=await fetch(u+V.path+'.onnx.json'); if(!r.ok) throw new Error(r.status+' '+u); const j=await r.json(); hfBase=u; return j; });
+  const names=local?(Array.isArray(V.onnx)?V.onnx:[V.onnx]):[V.id+'.onnx']; const urls=local?names.map(f=>PIPER.base+'voices/'+f):[hfBase+V.path+'.onnx'];
   const modelBuf=await cachedBuf('model:'+V.id,async()=>{ const bufs=[]; for(let i=0;i<names.length;i++){ bufs.push(new Uint8Array(await getBuf(names[i],urls[i],'İngilizce ses modeli ('+(i+1)+'/'+names.length+')',22+70*i/names.length,22+70*(i+1)/names.length))); }
    const tot=bufs.reduce((a,b)=>a+b.length,0); const all=new Uint8Array(tot); let o=0; for(const b of bufs){ all.set(b,o); o+=b.length; } return all.buffer; });
+  PIPER.step='Model açılıyor';
   piperMsg('Model açılıyor…',94);
   PIPER.sess=await ort.InferenceSession.create(new Uint8Array(modelBuf),{executionProviders:['wasm'],graphOptimizationLevel:'basic',enableMemPattern:false});
   PIPER.state='ready'; piperMsg('✅ Doğal ses hazır ('+(PIPER.cfg.num_speakers||1)+' farklı ses)',100); S.piper=true; save(); return true;
- }catch(e){ console.warn(e); PIPER.state='error'; piperMsg(PIPER.local===false?'ℹ️ Ses modeli internetten (HuggingFace) indirilemedi. İlk açılışta internet gerekir; sonra internetsiz çalışır. Şimdilik tarayıcı sesi kullanılıyor.':'⚠️ Ses yüklenemedi: '+(e.message||e)+' — tarayıcı sesi kullanılıyor.',0); S.piper=false; save(); return false; } }
+ }catch(e){ console.warn(e); PIPER.state='error'; piperMsg('⚠️ Doğal ses hazırlanamadı — adım: '+(PIPER.step||'?')+' · hata: '+(e&&e.message||e)+'. Aşağıdaki 🔍 Bağlantı testi ile hangi sitenin açılmadığını görebilirsin. Şimdilik tarayıcı sesi kullanılıyor.',0); S.piper=false; save(); return false; } }
 function phonemize(text,voiceName){ const ph=PIPER.phon; return new Promise((resolve,reject)=>{ let done=false;
  createPiperPhonemize({ wasmBinary:ph.wasmBin, getPreloadedPackage:()=>ph.dataBin, locateFile:u=>PIPER.base+u, noInitialRun:true,
   print:d=>{ if(done) return; try{ const j=JSON.parse(d); if(j.phoneme_ids){ done=true; resolve(j.phoneme_ids); } }catch(e){} }, printErr:m=>{} })
@@ -8364,7 +8376,7 @@ const _sayEn38=sayEn; sayEn=function(t){ if(!piperOn()) return _sayEn38(t); try{
 const _bSet38=$('bSet').onclick; $('bSet').onclick=function(){ _bSet38(); const box=$('menuBox'); if(!box) return; const d=document.createElement('div'); d.id='piperBox';
  d.innerHTML=`<b>🎙️ Doğal İngilizce ses (Piper — açık kaynak yapay zekâ sesi)</b><div><small>Ahenk gibi cihazında çalışır; ilk kullanımda ses modeli bir kez indirilir, sonra internetsiz çalışır. Her kişinin kendi sesi olur.</small></div>
  <div class="pb"><div id="piperBar"></div></div><div style="font-size:11.5px;opacity:.75">Ses: Piper (OHF-Voice, GPL-3.0) · LibriTTS-R ses modeli (CC BY 4.0) · ücretsiz</div><div id="piperStat"></div>
- <button id="piperGo" style="background:#3ddc84;color:#000">${PIPER.state==='ready'?'✅ Hazır':'⬇️ Doğal sesi hazırla'}</button><button id="piperTest" style="background:#1e88e5;color:#fff">▶️ Dene</button><button id="piperTog" style="background:#455a64;color:#fff">${S.piper?'🔊 Açık':'🔇 Kapalı (tarayıcı sesi)'}</button><button id="piperDir" style="background:#6a1b9a;color:#fff">📁 tts klasörünü seç (internetsiz)</button><button id="voiceTest" style="background:#ef6c00;color:#fff">🔈 Tarayıcı sesini dene</button><input id="piperDirIn" type="file" webkitdirectory multiple style="display:none"><div id="voiceInfo" style="font-size:12.5px;margin-top:5px;opacity:.9"></div>`;
+ <button id="piperGo" style="background:#3ddc84;color:#000">${PIPER.state==='ready'?'✅ Hazır':'⬇️ Doğal sesi hazırla'}</button><button id="piperTest" style="background:#1e88e5;color:#fff">▶️ Dene</button><button id="piperTog" style="background:#455a64;color:#fff">${S.piper?'🔊 Açık':'🔇 Kapalı (tarayıcı sesi)'}</button><button id="piperDir" style="background:#6a1b9a;color:#fff">📁 tts klasörünü seç (internetsiz)</button><button id="voiceTest" style="background:#ef6c00;color:#fff">🔈 Tarayıcı sesini dene</button><button id="netTest" style="background:#00897b;color:#fff">🔍 Bağlantı testi</button><div id="netInfo" style="font-size:12.5px;margin-top:4px"></div><input id="piperDirIn" type="file" webkitdirectory multiple style="display:none"><div id="voiceInfo" style="font-size:12.5px;margin-top:5px;opacity:.9"></div>`;
  const h=box.firstElementChild; if(h&&h.nextSibling) box.insertBefore(d,h.nextSibling); else box.appendChild(d); piperMsg(PIPER.msg||(PIPER.state==='ready'?'✅ Doğal ses hazır':'Henüz hazırlanmadı'));
  $('piperGo').onclick=async()=>{ piperCtx(); const ok=await piperInit(); $('piperGo').textContent=ok?'✅ Hazır':'⬇️ Tekrar dene'; $('piperTog').textContent=S.piper?'🔊 Açık':'🔇 Kapalı (tarayıcı sesi)'; if(ok) piperSay('Hello! Welcome to Speak Street. Nice to meet you!',{sid:piperSid('test',true)}); };
  $('piperTest').onclick=async()=>{ piperCtx(); if(PIPER.state!=='ready'){ const ok=await piperInit(); if(!ok) return; } const i=(PIPER.ti=(PIPER.ti||0)+1); piperSay(['Hi there! How can I help you today?','Good morning! Would you like a cup of tea?','Excuse me, where is the nearest bus stop?','Welcome to our shop. Take your time!'][i%4],{sid:piperSid('test'+i,i%2===0)}); };
@@ -8373,6 +8385,9 @@ const _bSet38=$('bSet').onclick; $('bSet').onclick=function(){ _bSet38(); const 
  const vinfo=()=>{ const vs=(window.speechSynthesis&&speechSynthesis.getVoices())||[]; const en=vs.filter(v=>/^en/i.test(v.lang)); $('voiceInfo').textContent=!window.speechSynthesis?'Bu tarayıcıda yerleşik ses yok.':en.length?('Tarayıcıda '+en.length+' İngilizce ses var.'+(location.protocol==='file:'?' (Dosyadan açıldı: doğal ses için internet ya da 📁 klasör seçimi gerekir.)':'')):'⚠️ Tarayıcıda İngilizce ses bulunamadı — Chrome/Edge kullan ya da 🎙️ doğal sesi hazırla.'; };
  vinfo(); try{ speechSynthesis.onvoiceschanged=vinfo; }catch(e){}
  $('voiceTest').onclick=()=>{ try{ speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance('Hello! Can you hear me?'); u.lang='en-US'; u.volume=1; speechSynthesis.speak(u); }catch(e){} vinfo(); };
+ $('netTest').onclick=async()=>{ const T=[['jsDelivr (motor)','https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/ort.wasm.min.js'],['unpkg (yedek motor)','https://unpkg.com/onnxruntime-web@1.18.0/dist/ort.wasm.min.js'],['HuggingFace (ses modeli)',PIPER_HF+PIPER_DEFAULT.path+'.onnx.json'],['hf-mirror (yedek ses modeli)','https://hf-mirror.com/rhasspy/piper-voices/resolve/main/'+PIPER_DEFAULT.path+'.onnx.json']];
+  const el=$('netInfo'); el.innerHTML='Test ediliyor…'; const out=[]; for(const [n,u] of T){ let ok=false; try{ const r=await fetch(u,{cache:'no-store'}); ok=r.ok; }catch(e){} out.push((ok?'✅ ':'❌ ')+n); el.innerHTML=out.join('<br>'); }
+  el.innerHTML+='<br>'+(PIPER.msg?('Son durum: '+PIPER.msg):''); };
  $('piperTog').onclick=()=>{ S.piper=!S.piper; save(); $('piperTog').textContent=S.piper?'🔊 Açık':'🔇 Kapalı (tarayıcı sesi)'; if(S.piper&&PIPER.state!=='ready'){ piperCtx(); piperInit(); } }; };
 // açılışta: daha önce açıldıysa (önbellekte model var) sessizce hazırla
 const _sg38=startGame; startGame=function(){ const r=_sg38.apply(this,arguments); if(S.piper!==false&&!S.mute){ setTimeout(async()=>{ piperCtx(); const first=!S.piperOnce; if(first) toast('🎙️ Doğal İngilizce sesler hazırlanıyor (ilk seferde ~100 MB iner, sonra internetsiz). Bu sırada tarayıcı sesi konuşur.',6000);
